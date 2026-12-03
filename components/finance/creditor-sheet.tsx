@@ -23,18 +23,34 @@ const schema = z.object({
 })
 export type CreditorFormValues = z.infer<typeof schema>
 
-/** Criar ou editar um credor (pessoa ou instituição para quem você deve). */
+const COPY = {
+  creditor: {
+    noun: "credor",
+    description: "Para quem você paga: bancos, pessoas, imobiliárias…",
+    placeholder: "Ex.: Nubank",
+  },
+  debtor: {
+    noun: "devedor",
+    description: "Quem te deve dinheiro: amigos, família, clientes…",
+    placeholder: "Ex.: João",
+  },
+} as const
+
+/** Criar ou editar um credor (para quem você deve) ou um devedor (quem te deve). */
 export function CreditorSheet({
   open,
   onOpenChange,
   creditor,
   onSubmit,
+  kind = "creditor",
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   creditor: Pick<ApiCreditor, "id" | "name" | "phone" | "email"> | null
   onSubmit: (values: CreditorFormValues, creditor: Pick<ApiCreditor, "id"> | null) => Promise<void>
+  kind?: keyof typeof COPY
 }) {
+  const copy = COPY[kind]
   const isMobile = useIsMobile()
   const editing = !!creditor
   const form = useForm<CreditorFormValues>({
@@ -64,8 +80,8 @@ export function CreditorSheet({
         className={cn("gap-0 p-0", isMobile ? "max-h-[92dvh] rounded-t-2xl" : "w-full sm:max-w-md")}
       >
         <SheetHeader className="border-b px-5 py-4 text-left">
-          <SheetTitle className="text-lg">{editing ? "Editar credor" : "Novo credor"}</SheetTitle>
-          <SheetDescription>Para quem você paga: bancos, pessoas, imobiliárias…</SheetDescription>
+          <SheetTitle className="text-lg">{editing ? `Editar ${copy.noun}` : `Novo ${copy.noun}`}</SheetTitle>
+          <SheetDescription>{copy.description}</SheetDescription>
         </SheetHeader>
 
         <Form {...form}>
@@ -80,7 +96,7 @@ export function CreditorSheet({
                       Nome <span className="text-expense" aria-hidden>*</span>
                     </FormLabel>
                     <FormControl>
-                      <Input placeholder="Ex.: Nubank" autoComplete="off" className="h-10" {...field} />
+                      <Input placeholder={copy.placeholder} autoComplete="off" className="h-10" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -120,7 +136,7 @@ export function CreditorSheet({
               </Button>
               <Button type="submit" disabled={isSubmitting}>
                 {isSubmitting && <Loader2 className="animate-spin" />}
-                {editing ? "Salvar alterações" : "Criar credor"}
+                {editing ? "Salvar alterações" : `Criar ${copy.noun}`}
               </Button>
             </SheetFooter>
           </form>

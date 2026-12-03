@@ -157,3 +157,39 @@ export type ApiSavingsGoal = {
   createdAt: string
   updatedAt: string
 }
+
+export type ApiReceivableTotals = {
+  total: number
+  received: number
+  pending: number
+  pendingCount: number
+  /** Pendentes com vencimento já passado. */
+  overdue: number
+  overdueCount: number
+  count: number
+}
+
+/** Quem te deve dinheiro (espelho de credor). */
+export type ApiDebtor = {
+  id: string
+  name: string
+  phone: string | null
+  email: string | null
+  totals: ApiReceivableTotals
+}
+
+/** Valor a receber. Só vira receita (incomeId) quando marcado como recebido. */
+export type ApiReceivable = {
+  id: string
+  description: string
+  amount: string
+  dueDate: string
+  isReceived: boolean
+  receivedAt: string | null
+  debtorId: string
+  debtor: { id: string; name: string }
+  incomeId: string | null
+  installmentGroupId: string | null
+  installmentNumber: number | null
+  installmentTotal: number | null
+}

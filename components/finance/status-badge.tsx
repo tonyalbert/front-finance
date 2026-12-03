@@ -18,6 +18,7 @@ export function StatusBadge({
   disabled,
   className,
   ariaLabel,
+  paidLabel,
 }: {
   status: ExpenseStatus
   onToggle?: () => void
@@ -25,8 +26,11 @@ export function StatusBadge({
   className?: string
   /** Sobrescreve o rótulo acessível padrão (ex.: status de um grupo). */
   ariaLabel?: string
+  /** Rótulo do estado "pago" (ex.: "Recebido"). */
+  paidLabel?: string
 }) {
-  const { label, icon: Icon, cls } = CONFIG[status]
+  const { icon: Icon, cls } = CONFIG[status]
+  const label = status === "paid" && paidLabel ? paidLabel : CONFIG[status].label
   const base = cn(
     "inline-flex h-7 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-[12.5px] font-medium whitespace-nowrap max-md:h-8",
     cls,

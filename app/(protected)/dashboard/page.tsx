@@ -3,11 +3,11 @@
 import * as React from "react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { AlertCircle, CalendarCheck, Plus, TrendingDown, TrendingUp, Wallet, Clock, PieChart as PieIcon } from "lucide-react"
+import { AlertCircle, CalendarCheck, HandCoins, Plus, TrendingDown, TrendingUp, Wallet, Clock, PieChart as PieIcon } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Pie, ReferenceArea, PieChart, XAxis, YAxis, Label as RechartsLabel } from "recharts"
 import { useAuth } from "@/hooks/use-auth"
 import { apiFetch } from "@/lib/api"
-import type { ApiIncome, ApiExpense, ApiTag, ApiCreditor, ApiSavingsGoal, MonthCardData } from "@/lib/finance-types"
+import type { ApiIncome, ApiExpense, ApiTag, ApiCreditor, ApiReceivable, ApiSavingsGoal, MonthCardData } from "@/lib/finance-types"
 import { savedInMonth } from "@/lib/savings-utils"
 import { competenceKey } from "@/lib/fixed-expense-utils"
 import {
@@ -215,6 +215,10 @@ function CategoryDonut({
   )
 }
 
+// 5 cards lado a lado (xl) com a sidebar aberta: fonte menor para caber "R$ 12.345,67" sem quebrar.
+const KPI_FIT = "whitespace-nowrap xl:text-[21px] 2xl:text-[26px]"
+const KPI_HERO_FIT = "whitespace-nowrap xl:text-[22px] 2xl:text-3xl"
+
 export default function DashboardPage() {
   const { token } = useAuth()
   const { month: selectedMonthIndex, year: selectedYearNumber, setMonth } = usePeriod()
@@ -227,6 +231,7 @@ export default function DashboardPage() {
   const [expenses, setExpenses] = React.useState<ApiExpense[]>([])
   const [allCreditors, setAllCreditors] = React.useState<ApiCreditor[]>([])
   const [goals, setGoals] = React.useState<ApiSavingsGoal[]>([])
+  const [receivables, setReceivables] = React.useState<ApiReceivable[]>([])
   const [isLoadingData, setIsLoadingData] = React.useState(true)
   const [payingId, setPayingId] = React.useState<string | null>(null)
 
@@ -241,10 +246,12 @@ export default function DashboardPage() {
       apiFetch<ApiCreditor[]>("/creditors/summary", { token }),
       // Metas sao opcionais no dashboard: falha nelas nao derruba o resto.
       apiFetch<ApiSavingsGoal[]>("/savings-goals", { token }).catch(() => [] as ApiSavingsGoal[]),
+      apiFetch<ApiReceivable[]>("/receivables", { token }).catch(() => [] as ApiReceivable[]),
     ])
-      .then(([t, i, e, c, g]) => {
+      .then(([t, i, e, c, g, r]) => {
         if (!cancelled) {
           setGoals(g)
+          setReceivables(r)
           setTags(t)
           setIncomes(i)
           setExpenses(e)
@@ -389,6 +396,15 @@ export default function DashboardPage() {
     return { count: list.length, total: list.reduce((s, e) => s + toNumber(e.amount), 0) }
   }, [expenses, now])
 
+  // A receber: pendentes que vencem no mes do periodo + atrasados de qualquer mes.
+  const toReceive = React.useMemo(() => {
+    const pending = receivables.filter((r) => !r.isReceived)
+    const inMonth = pending.filter((r) => inPeriod(r.dueDate))
+    const late = pending.filter((r) => getExpenseStatus({ isPaid: false, date: r.dueDate }, now) === "late")
+    const sum = (list: ApiReceivable[]) => list.reduce((s, r) => s + toNumber(r.amount), 0)
+    return { total: sum(inMonth), count: inMonth.length, late: sum(late), lateCount: late.length }
+  }, [receivables, inPeriod, now])
+
   async function markPaid(id: string) {
     if (!token) return
     setPayingId(id)
@@ -447,18 +463,19 @@ export default function DashboardPage() {
       {isLoadingData ? (
         <KpiRowSkeleton />
       ) : (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] sm:gap-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] sm:gap-4 xl:grid-cols-5">
           <KpiCard
             hero
             label={kpiData.saved !== 0 ? "Livre no período" : "Saldo do período"}
             icon={Wallet}
             tone="primary"
             value={formatBRL(kpiData.balance)}
-            valueClassName={kpiData.balance < 0 ? "text-expense" : undefined}
+            valueClassName={cn(KPI_HERO_FIT, kpiData.balance < 0 && "text-expense")}
             footnote={kpiData.saved !== 0 ? `${monthName} · ${formatBRL(kpiData.saved)} guardado em metas` : monthName}
           />
           <KpiCard
             label="Receitas"
+            valueClassName={KPI_FIT}
             icon={TrendingUp}
             tone="income"
             value={formatBRL(kpiData.income)}
@@ -467,6 +484,7 @@ export default function DashboardPage() {
           />
           <KpiCard
             label="Despesas"
+            valueClassName={KPI_FIT}
             icon={TrendingDown}
             tone="expense"
             value={formatBRL(kpiData.expense)}
@@ -475,11 +493,29 @@ export default function DashboardPage() {
           />
           <KpiCard
             label="A pagar"
+            valueClassName={KPI_FIT}
             icon={Clock}
             tone="warning"
             value={formatBRL(kpiData.pendingTotal)}
             footnote={`${kpiData.pendingCount} conta${kpiData.pendingCount !== 1 ? "s" : ""} pendente${kpiData.pendingCount !== 1 ? "s" : ""}`}
           />
+          <Link href="/a-receber" className="grid rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <KpiCard
+              label="A receber"
+              valueClassName={KPI_FIT}
+              icon={HandCoins}
+              tone="income"
+              value={formatBRL(toReceive.total)}
+              className="transition-colors hover:border-input"
+              footnote={
+                toReceive.lateCount > 0 ? (
+                  <span className="text-expense">{formatBRL(toReceive.late)} atrasado</span>
+                ) : (
+                  `${toReceive.count} valor${toReceive.count !== 1 ? "es" : ""} no mês`
+                )
+              }
+            />
+          </Link>
         </div>
       )}
 
