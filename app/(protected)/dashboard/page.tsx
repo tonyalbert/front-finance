@@ -7,7 +7,7 @@ import { AlertCircle, CalendarCheck, HandCoins, Plus, TrendingDown, TrendingUp, 
 import { Bar, BarChart, CartesianGrid, Pie, ReferenceArea, PieChart, XAxis, YAxis, Label as RechartsLabel } from "recharts"
 import { useAuth } from "@/hooks/use-auth"
 import { apiFetch } from "@/lib/api"
-import type { ApiIncome, ApiExpense, ApiTag, ApiCreditor, ApiReceivable, ApiSavingsGoal, MonthCardData } from "@/lib/finance-types"
+import type { ApiCardStatement, ApiIncome, ApiExpense, ApiTag, ApiCreditor, ApiReceivable, ApiSavingsGoal, MonthCardData } from "@/lib/finance-types"
 import { savedInMonth } from "@/lib/savings-utils"
 import { competenceKey } from "@/lib/fixed-expense-utils"
 import {
@@ -232,6 +232,7 @@ export default function DashboardPage() {
   const [allCreditors, setAllCreditors] = React.useState<ApiCreditor[]>([])
   const [goals, setGoals] = React.useState<ApiSavingsGoal[]>([])
   const [receivables, setReceivables] = React.useState<ApiReceivable[]>([])
+  const [statements, setStatements] = React.useState<ApiCardStatement[]>([])
   const [isLoadingData, setIsLoadingData] = React.useState(true)
   const [payingId, setPayingId] = React.useState<string | null>(null)
 
@@ -247,9 +248,11 @@ export default function DashboardPage() {
       // Metas sao opcionais no dashboard: falha nelas nao derruba o resto.
       apiFetch<ApiSavingsGoal[]>("/savings-goals", { token }).catch(() => [] as ApiSavingsGoal[]),
       apiFetch<ApiReceivable[]>("/receivables", { token }).catch(() => [] as ApiReceivable[]),
+      apiFetch<ApiCardStatement[]>("/card-statements", { token }).catch(() => [] as ApiCardStatement[]),
     ])
-      .then(([t, i, e, c, g, r]) => {
+      .then(([t, i, e, c, g, r, s]) => {
         if (!cancelled) {
+          setStatements(s)
           setGoals(g)
           setReceivables(r)
           setTags(t)
@@ -362,15 +365,25 @@ export default function DashboardPage() {
   const { expensesData, expensesConfig, totalExpense, expenseCount } = React.useMemo(() => {
     const totals = new Map<string, number>()
     let count = 0
+    const statementByExpense = new Map(statements.map((st) => [st.expenseId, st]))
     expenses.forEach((e) => {
       if (!inPeriod(e.date)) return
       count++
+      // Fatura importada: entra pelo que foi gasto (categorias dos lancamentos), nao como um bloco "Nubank".
+      const statement = statementByExpense.get(e.id)
+      if (statement) {
+        statement.transactions.forEach((t) => {
+          const k = (t.tagId ? tagById.get(t.tagId)?.name : undefined) || "Outros"
+          totals.set(k, (totals.get(k) ?? 0) + toNumber(t.amount))
+        })
+        return
+      }
       const k = (e.tagId ? tagById.get(e.tagId)?.name : undefined) || e.item || "Outros"
       totals.set(k, (totals.get(k) ?? 0) + toNumber(e.amount))
     })
     const { data, config } = buildDonutData(buildTopCategories(Array.from(totals.entries()), 4))
     return { expensesData: data, expensesConfig: config, totalExpense: data.reduce((s, d) => s + d.value, 0), expenseCount: count }
-  }, [expenses, tagById, inPeriod])
+  }, [expenses, statements, tagById, inPeriod])
 
   const topExpenses = React.useMemo(
     () =>

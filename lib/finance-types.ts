@@ -193,3 +193,55 @@ export type ApiReceivable = {
   installmentNumber: number | null
   installmentTotal: number | null
 }
+
+export type CardTransactionKind = "PURCHASE" | "FEE" | "REFUND" | "ADJUSTMENT"
+
+/** Lançamento de uma fatura importada. Negativo = estorno. */
+export type ApiCardTransaction = {
+  id: string
+  date: string
+  description: string
+  amount: string
+  kind: CardTransactionKind
+  installmentNumber: number | null
+  installmentTotal: number | null
+  tagId: string | null
+}
+
+/** Fatura importada: continua sendo UMA despesa (expenseId); os lançamentos detalham por categoria. */
+export type ApiCardStatement = {
+  id: string
+  issuer: string
+  dueDate: string
+  total: string
+  expenseId: string
+  createdExpense: boolean
+  transactions: ApiCardTransaction[]
+}
+
+export type StatementPreviewItem = {
+  date: string
+  description: string
+  merchantKey: string
+  amount: number
+  kind: Exclude<CardTransactionKind, "ADJUSTMENT">
+  installmentNumber: number | null
+  installmentTotal: number | null
+  /** Categoria sugerida (regra aprendida ou palavra-chave). */
+  category: string
+  learned: boolean
+}
+
+export type StatementPreview = {
+  issuer: string
+  dueDate: string
+  total: number
+  itemsTotal: number
+  /** total − soma dos lançamentos (saldo anterior, juros…). 0 = bate. */
+  difference: number
+  alreadyImportedId: string | null
+  /** Despesas do mês que parecem ser esta fatura (ordenadas pela mais próxima do total). */
+  candidates: { id: string; item: string; amount: number; date: string; isPaid: boolean }[]
+  categories: string[]
+  items: StatementPreviewItem[]
+}

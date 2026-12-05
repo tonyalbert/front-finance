@@ -75,6 +75,8 @@ type Props = {
   /** Muda o status de várias despesas de uma vez (usado no cabeçalho do grupo). */
   onSetPaid: (rows: ApiExpense[], isPaid: boolean) => void
   busy?: boolean
+  /** Conteúdo extra ao lado do nome (ex.: selo da fatura importada). */
+  renderItemExtra?: (row: ApiExpense) => React.ReactNode
 }
 
 const NO_CREDITOR = "__none__"
@@ -200,6 +202,7 @@ export function ExpensesTable(props: Props) {
             <EditableText value={row.item} label="item" onSave={(item) => props.onChangeBasic(row, { item })} />
             <InstallmentBadge number={row.installmentNumber} total={row.installmentTotal} />
             {row.fixedExpenseCompetence && <FixedBadge />}
+            {props.renderItemExtra?.(row)}
           </div>
         </td>
         <td className="px-3">{tagPicker(row)}</td>
@@ -236,6 +239,7 @@ export function ExpensesTable(props: Props) {
             <EditableText value={row.item} label="item" onSave={(item) => props.onChangeBasic(row, { item })} />
             <InstallmentBadge number={row.installmentNumber} total={row.installmentTotal} />
             {row.fixedExpenseCompetence && <FixedBadge />}
+            {props.renderItemExtra?.(row)}
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground">
             <EditableDate value={row.date} label="vencimento" text={meta} onSave={(date) => props.onChangeBasic(row, { date })} />

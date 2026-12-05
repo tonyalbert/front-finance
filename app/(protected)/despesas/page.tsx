@@ -3,10 +3,10 @@
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
-import { AlertCircle, Check, CheckCircle2, Clock, Inbox, Plus, RefreshCw, Search, Tag, TrendingDown, Trash2, Undo2, X } from "lucide-react"
+import { AlertCircle, Check, CheckCircle2, Clock, CreditCard, FileUp, Inbox, Plus, RefreshCw, Search, Tag, TrendingDown, Trash2, Undo2, X } from "lucide-react"
 import { useAuth } from "@/hooks/use-auth"
 import { apiFetch } from "@/lib/api"
-import type { ApiExpense, ApiTag, ApiCreditor } from "@/lib/finance-types"
+import type { ApiCardStatement, ApiExpense, ApiTag, ApiCreditor } from "@/lib/finance-types"
 import { EMPTY_FILTERS, applyExpenseFilters, hasActiveFilters, type ExpenseFilters } from "@/lib/expense-filters"
 import { MONTHS, formatBRL, getExpenseStatus, isInMonth, toNumber, toUtcIso } from "@/lib/finance-utils"
 import { usePeriod } from "@/components/dashboard/period-provider"
@@ -15,6 +15,8 @@ import { CreditorsSection } from "@/components/dashboard/creditors-section"
 import { TagsSheet } from "@/components/dashboard/tags-sheet"
 import { ExpensesTable, sortExpenses, type SortKey, type SortState } from "@/components/despesas/expenses-table"
 import { EmptyState } from "@/components/finance/empty-state"
+import { ImportStatementDialog } from "@/components/fatura/import-statement-dialog"
+import { StatementDetailsDialog } from "@/components/fatura/statement-details-dialog"
 import { ExpenseSheet, type ExpenseFormValues } from "@/components/finance/expense-sheet"
 import { KpiCard, type KpiDelta } from "@/components/finance/kpi-card"
 import { KpiRowSkeleton, TableSkeleton } from "@/components/finance/skeletons"
@@ -106,17 +108,23 @@ function DespesasContent() {
   const [editing, setEditing] = React.useState<ApiExpense | null>(null)
   const [pendingDelete, setPendingDelete] = React.useState<PendingDelete | null>(null)
   const [isBusy, setIsBusy] = React.useState(false)
+  const [statements, setStatements] = React.useState<ApiCardStatement[]>([])
+  const [importOpen, setImportOpen] = React.useState(false)
+  const [openStatementId, setOpenStatementId] = React.useState<string | null>(null)
 
   const load = React.useCallback(async () => {
     if (!token) return
     setIsLoading(true)
     setLoadError(null)
     try {
-      const [t, e, c] = await Promise.all([
+      const [t, e, c, s] = await Promise.all([
         apiFetch<ApiTag[]>("/tags", { token }),
         apiFetch<ApiExpense[]>("/expenses", { token }),
         apiFetch<ApiCreditor[]>("/creditors/summary", { token }),
+        // Faturas importadas sao um detalhe: falha nelas nao derruba a lista.
+        apiFetch<ApiCardStatement[]>("/card-statements", { token }).catch(() => [] as ApiCardStatement[]),
       ])
+      setStatements(s)
       setTags(t)
       setExpenses(e)
       setAllCreditors(c)
@@ -130,6 +138,23 @@ function DespesasContent() {
   React.useEffect(() => {
     void load()
   }, [load])
+
+  // Depois de importar/recategorizar: recarrega sem o skeleton da pagina.
+  const refreshStatements = React.useCallback(async () => {
+    if (!token) return
+    const [t, e, s] = await Promise.all([
+      apiFetch<ApiTag[]>("/tags", { token }),
+      apiFetch<ApiExpense[]>("/expenses", { token }),
+      apiFetch<ApiCardStatement[]>("/card-statements", { token }),
+    ])
+    setTags(t)
+    setExpenses(e)
+    setStatements(s)
+    setCreditorsRefreshKey((k) => k + 1)
+  }, [token])
+
+  const statementByExpense = React.useMemo(() => new Map(statements.map((s) => [s.expenseId, s])), [statements])
+  const openStatement = statements.find((s) => s.id === openStatementId) ?? null
 
   // ?nova=1 (botão + / "Nova despesa") abre o formulário; ?status=atrasado vem do alerta do dashboard.
   React.useEffect(() => {
@@ -451,6 +476,9 @@ function DespesasContent() {
           <Button variant="outline" onClick={() => setTagsOpen(true)}>
             <Tag /> Tags
           </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <FileUp /> Importar fatura
+          </Button>
           <Button onClick={openCreate}>
             <Plus /> Nova despesa
           </Button>
@@ -675,6 +703,21 @@ function DespesasContent() {
         ) : (
           <div className="border-t">
             <ExpensesTable
+              renderItemExtra={(row) => {
+                const st = statementByExpense.get(row.id)
+                if (!st) return null
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setOpenStatementId(st.id)}
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary-soft px-2 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground"
+                    aria-label={`Ver os ${st.transactions.length} lançamentos da fatura`}
+                  >
+                    <CreditCard className="size-3" aria-hidden />
+                    {st.transactions.length} itens
+                  </button>
+                )
+              }}
               rows={filteredRows}
               now={now}
               tagName={tagName}
@@ -702,6 +745,15 @@ function DespesasContent() {
           </div>
         )}
       </Card>
+
+      <ImportStatementDialog open={importOpen} onOpenChange={setImportOpen} token={token} onImported={() => void refreshStatements()} />
+      <StatementDetailsDialog
+        statement={openStatement}
+        onOpenChange={(o) => !o && setOpenStatementId(null)}
+        tags={tags}
+        token={token}
+        onChanged={refreshStatements}
+      />
 
       <TagsSheet open={tagsOpen} onOpenChange={setTagsOpen} defaultType="EXPENSE" onTagsChange={setTags} />
 

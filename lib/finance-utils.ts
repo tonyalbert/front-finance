@@ -89,11 +89,11 @@ export function buildTopCategories(
   entries: Array<[string, number]>,
   maxItems: number,
 ): Array<[string, number]> {
-  const sorted = [...entries].sort((a, b) => b[1] - a[1])
-  if (sorted.length <= maxItems) return sorted
+  // Uma categoria que ja se chama "Outros" vai para o mesmo balde do resto (nome unico no grafico).
+  const named = entries.filter(([name]) => name === "Outros").reduce((acc, [, v]) => acc + v, 0)
+  const sorted = entries.filter(([name]) => name !== "Outros").sort((a, b) => b[1] - a[1])
   const top = sorted.slice(0, maxItems)
-  const rest = sorted.slice(maxItems)
-  const othersTotal = rest.reduce((acc, [, v]) => acc + v, 0)
+  const othersTotal = sorted.slice(maxItems).reduce((acc, [, v]) => acc + v, 0) + named
   if (othersTotal > 0) top.push(["Outros", othersTotal])
   return top
 }
