@@ -102,10 +102,14 @@ export default function AReceberPage() {
 
   const kpis = React.useMemo(() => {
     const pending = receivables.filter((r) => !r.isReceived)
+    // O card principal segue o mes do periodo (como o dashboard); o total de todos os meses vai na nota.
+    const dueInMonth = pending.filter((r) => isInMonth(r.dueDate, year, month))
     const late = pending.filter((r) => getExpenseStatus({ isPaid: false, date: r.dueDate }) === "late")
     const receivedInMonth = receivables.filter((r) => r.isReceived && r.receivedAt && isInMonth(r.receivedAt, year, month))
     const sum = (list: ApiReceivable[]) => list.reduce((s, r) => s + toNumber(r.amount), 0)
     return {
+      dueInMonth: sum(dueInMonth),
+      dueInMonthCount: dueInMonth.length,
       pending: sum(pending),
       pendingCount: pending.length,
       late: sum(late),
@@ -256,11 +260,15 @@ export default function AReceberPage() {
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
           <KpiCard
             hero
-            label="A receber"
+            label={`A receber em ${MONTHS[month].label.toLowerCase()}`}
             icon={Wallet}
             tone="primary"
-            value={formatBRL(kpis.pending)}
-            footnote={`${kpis.pendingCount} valor${kpis.pendingCount !== 1 ? "es" : ""} pendente${kpis.pendingCount !== 1 ? "s" : ""}`}
+            value={formatBRL(kpis.dueInMonth)}
+            footnote={
+              kpis.pendingCount === 0
+                ? "Nada pendente"
+                : `${formatBRL(kpis.pending)} no total · ${kpis.pendingCount} pendente${kpis.pendingCount !== 1 ? "s" : ""}`
+            }
           />
           <KpiCard
             label="Atrasado"
