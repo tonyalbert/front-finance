@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils"
 import { useAuth } from "@/hooks/use-auth"
 import { apiFetch } from "@/lib/api"
 import type { ApiDebtor, ApiReceivable } from "@/lib/finance-types"
-import { MONTHS, formatBRL, formatDateDisplay, getExpenseStatus, isInMonth, toNumber, toUtcIso } from "@/lib/finance-utils"
+import { MONTHS, formatBRL, formatDateDisplay, getExpenseStatus, isInMonth, toNumber, toUtcIso, utcParts } from "@/lib/finance-utils"
 import { usePeriod } from "@/components/dashboard/period-provider"
 import { PageShell } from "@/components/dashboard/page-shell"
 import { CreditorSheet, type CreditorFormValues } from "@/components/finance/creditor-sheet"
@@ -53,7 +53,7 @@ const ALL = "all"
 
 export default function AReceberPage() {
   const { token } = useAuth()
-  const { month, year } = usePeriod()
+  const { month, year, setPeriod } = usePeriod()
 
   const [debtors, setDebtors] = React.useState<ApiDebtor[]>([])
   const [receivables, setReceivables] = React.useState<ApiReceivable[]>([])
@@ -128,6 +128,40 @@ export default function AReceberPage() {
       ? list
       : [...list].sort((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? ""))
   }, [receivables, view, debtorFilter])
+
+  // Lista agrupada por mes (vencimento nos pendentes, recebimento nos recebidos); atrasados num grupo proprio no topo.
+  const groups = React.useMemo(() => {
+    const out: { key: string; label: string; total: number; late: boolean; items: ApiReceivable[] }[] = []
+    const byKey = new Map<string, (typeof out)[number]>()
+    for (const r of visible) {
+      const late = view === "pendentes" && getExpenseStatus({ isPaid: false, date: r.dueDate }) === "late"
+      const p = utcParts((view === "pendentes" ? r.dueDate : r.receivedAt) ?? r.dueDate)
+      const key = late ? "late" : p ? `${p.year}-${String(p.month + 1).padStart(2, "0")}` : "?"
+      let g = byKey.get(key)
+      if (!g) {
+        const label = late ? "Atrasados" : p ? `${MONTHS[p.month].label} ${p.year}` : "Sem data"
+        g = { key, label, total: 0, late, items: [] }
+        byKey.set(key, g)
+        out.push(g)
+      }
+      g.total += toNumber(r.amount)
+      g.items.push(r)
+    }
+    return view === "pendentes" ? out.sort((a, b) => (a.late ? -1 : b.late ? 1 : a.key.localeCompare(b.key))) : out
+  }, [visible, view])
+
+  // Proximos 6 meses a partir de hoje: quanto ainda vai entrar em cada um (respeita o filtro de devedor).
+  const timeline = React.useMemo(() => {
+    const today = new Date()
+    const pending = receivables.filter((r) => !r.isReceived && (debtorFilter === ALL || r.debtorId === debtorFilter))
+    return Array.from({ length: 6 }, (_v, i) => {
+      const m = (today.getMonth() + i) % 12
+      const y = today.getFullYear() + Math.floor((today.getMonth() + i) / 12)
+      const items = pending.filter((r) => isInMonth(r.dueDate, y, m))
+      return { month: m, year: y, total: items.reduce((s, r) => s + toNumber(r.amount), 0), count: items.length }
+    })
+  }, [receivables, debtorFilter])
+  const timelineMax = Math.max(...timeline.map((t) => t.total), 0)
 
   function newReceivableDate() {
     const today = new Date()
@@ -318,6 +352,42 @@ export default function AReceberPage() {
         </Card>
       ) : (
         <>
+          {kpis.pendingCount > 0 && (
+            <section className="flex flex-col gap-2" aria-label="Próximos meses">
+              <h2 className="text-sm font-semibold text-muted-foreground">Próximos meses</h2>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {timeline.map((t) => {
+                  const selected = t.month === month && t.year === year
+                  const pct = timelineMax > 0 ? Math.round((t.total / timelineMax) * 100) : 0
+                  return (
+                    <button
+                      key={`${t.year}-${t.month}`}
+                      type="button"
+                      onClick={() => setPeriod(t.month, t.year)}
+                      aria-pressed={selected}
+                      aria-label={`${MONTHS[t.month].label} de ${t.year}: ${formatBRL(t.total)}`}
+                      className={cn(
+                        "flex flex-col gap-1.5 rounded-xl border bg-card px-3 py-2.5 text-left transition-colors hover:border-input",
+                        selected && "border-primary ring-1 ring-primary",
+                      )}
+                    >
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {MONTHS[t.month].short}
+                        {t.year !== new Date().getFullYear() && ` ${String(t.year).slice(2)}`}
+                      </span>
+                      <span className={cn("num text-sm font-semibold", t.total === 0 && "text-muted-foreground")}>
+                        {t.total > 0 ? formatBRL(t.total) : "—"}
+                      </span>
+                      <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                        <span className="block h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
           <section className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Tabs value={view} onValueChange={(v) => setView(v as View)}>
@@ -351,68 +421,82 @@ export default function AReceberPage() {
                   {view === "pendentes" ? "Nada pendente por aqui." : "Nenhum valor recebido ainda."}
                 </p>
               ) : (
-                <ul className="divide-y">
-                  {visible.map((r) => {
-                    const status = getExpenseStatus({ isPaid: r.isReceived, date: r.dueDate })
-                    const busy = busyIds.has(r.id)
-                    return (
-                      <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                        <span
-                          className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary"
-                          aria-hidden
-                        >
-                          {r.debtor.name.slice(0, 2).toUpperCase()}
-                        </span>
-                        <div className="min-w-0 flex-1 leading-tight">
-                          <p className="truncate text-sm font-medium">{r.description}</p>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {r.debtor.name} ·{" "}
-                            {r.isReceived && r.receivedAt
-                              ? `recebido em ${formatDateDisplay(r.receivedAt)}`
-                              : `vence ${formatDateDisplay(r.dueDate)}`}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 max-sm:w-full max-sm:justify-end">
-                          <span className={cn("num text-sm font-semibold", r.isReceived ? "text-income" : status === "late" && "text-expense")}>
-                            {formatBRL(toNumber(r.amount))}
+                groups.map((g) => (
+                <div key={g.key} className="border-b last:border-0">
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-3 bg-muted/40 px-4 py-2 text-xs font-semibold",
+                      g.late && "bg-expense-soft text-expense",
+                      groups[0] === g && "rounded-t-xl",
+                    )}
+                  >
+                    <span>{g.label}</span>
+                    <span className="num">{formatBRL(g.total)}</span>
+                  </div>
+                  <ul className="divide-y">
+                    {g.items.map((r) => {
+                      const status = getExpenseStatus({ isPaid: r.isReceived, date: r.dueDate })
+                      const busy = busyIds.has(r.id)
+                      return (
+                        <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                          <span
+                            className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary"
+                            aria-hidden
+                          >
+                            {r.debtor.name.slice(0, 2).toUpperCase()}
                           </span>
-                          <StatusBadge status={status} paidLabel="Recebido" />
-                          {!r.isReceived && (
-                            <Button size="sm" onClick={() => void setReceived(r, true)} disabled={busy}>
-                              {busy ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Recebi
-                            </Button>
-                          )}
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="size-8 max-md:size-11" aria-label={`Ações de ${r.description}`}>
-                                <MoreHorizontal />
+                          <div className="min-w-0 flex-1 leading-tight">
+                            <p className="truncate text-sm font-medium">{r.description}</p>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {r.debtor.name} ·{" "}
+                              {r.isReceived && r.receivedAt
+                                ? `recebido em ${formatDateDisplay(r.receivedAt)}`
+                                : `vence ${formatDateDisplay(r.dueDate)}`}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 max-sm:w-full max-sm:justify-end">
+                            <span className={cn("num text-sm font-semibold", r.isReceived ? "text-income" : status === "late" && "text-expense")}>
+                              {formatBRL(toNumber(r.amount))}
+                            </span>
+                            <StatusBadge status={status} paidLabel="Recebido" />
+                            {!r.isReceived && (
+                              <Button size="sm" onClick={() => void setReceived(r, true)} disabled={busy}>
+                                {busy ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Recebi
                               </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-52">
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  setEditing(r)
-                                  setSheetOpen(true)
-                                }}
-                              >
-                                <Pencil /> Editar
-                              </DropdownMenuItem>
-                              {r.isReceived && (
-                                <DropdownMenuItem onSelect={() => void setReceived(r, false)} disabled={busy}>
-                                  <Undo2 /> Desfazer recebimento
+                            )}
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" size="icon" className="size-8 max-md:size-11" aria-label={`Ações de ${r.description}`}>
+                                  <MoreHorizontal />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-52">
+                                <DropdownMenuItem
+                                  onSelect={() => {
+                                    setEditing(r)
+                                    setSheetOpen(true)
+                                  }}
+                                >
+                                  <Pencil /> Editar
                                 </DropdownMenuItem>
-                              )}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(r)}>
-                                <Trash2 /> Excluir
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
+                                {r.isReceived && (
+                                  <DropdownMenuItem onSelect={() => void setReceived(r, false)} disabled={busy}>
+                                    <Undo2 /> Desfazer recebimento
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(r)}>
+                                  <Trash2 /> Excluir
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+                ))
               )}
             </Card>
           </section>
