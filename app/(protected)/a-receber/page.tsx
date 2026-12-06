@@ -188,8 +188,11 @@ export default function AReceberPage() {
         await apiFetch(`/receivables/${current.id}`, { method: "PUT", token, body: JSON.stringify(body) })
         toast.success("Valor atualizado.")
       } else {
-        await apiFetch("/receivables", { method: "POST", token, body: JSON.stringify({ ...body, installments: values.installments }) })
-        toast.success(values.installments > 1 ? `${values.installments} parcelas criadas.` : "Valor a receber criado.")
+        // O formulario pede o valor da PARCELA (como em despesas); a API recebe o total e divide em centavos exatos.
+        const count = values.installments ? values.installmentCount : 1
+        const total = Math.round(values.amount * 100 * count) / 100
+        await apiFetch("/receivables", { method: "POST", token, body: JSON.stringify({ ...body, amount: total, installments: count }) })
+        toast.success(count > 1 ? `${count} parcelas de ${formatBRL(values.amount)} criadas.` : "Valor a receber criado.")
       }
       await fetchAll()
     } catch (err) {

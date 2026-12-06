@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { DateField } from "@/components/finance/date-field"
 import { MoneyInput } from "@/components/finance/money-input"
@@ -25,13 +26,19 @@ const schema = z
     debtorId: z.string().min(1, "Escolha quem te deve"),
     newDebtorName: z.string().trim(),
     description: z.string().trim().min(2, "Descreva (mínimo 2 caracteres)"),
+    // Com parcelas, e o valor de CADA parcela (igual ao formulario de despesa).
     amount: z.number().positive("Informe um valor maior que zero"),
     dueDate: z.string().min(1, "Escolha a data"),
-    installments: z.number().int().min(1, "Mínimo 1").max(120, "Máximo 120"),
+    installments: z.boolean(),
+    installmentCount: z.number(),
   })
-  .refine((v) => v.debtorId !== NEW_DEBTOR || v.newDebtorName.length >= 2, {
-    path: ["newDebtorName"],
-    message: "Informe o nome (mínimo 2 caracteres)",
+  .superRefine((v, ctx) => {
+    if (v.debtorId === NEW_DEBTOR && v.newDebtorName.length < 2) {
+      ctx.addIssue({ code: "custom", path: ["newDebtorName"], message: "Informe o nome (mínimo 2 caracteres)" })
+    }
+    if (v.installments && (!Number.isInteger(v.installmentCount) || v.installmentCount < 2 || v.installmentCount > 60)) {
+      ctx.addIssue({ code: "custom", path: ["installmentCount"], message: "Use de 2 a 60 parcelas" })
+    }
   })
 export type ReceivableFormValues = z.infer<typeof schema>
 
@@ -57,7 +64,7 @@ export function ReceivableSheet({
   const editing = !!receivable
   const form = useForm<ReceivableFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { debtorId: "", newDebtorName: "", description: "", amount: 0, dueDate: defaultDate, installments: 1 },
+    defaultValues: { debtorId: "", newDebtorName: "", description: "", amount: 0, dueDate: defaultDate, installments: false, installmentCount: 2 },
   })
 
   React.useEffect(() => {
@@ -70,7 +77,8 @@ export function ReceivableSheet({
             description: receivable.description,
             amount: Number(receivable.amount) || 0,
             dueDate: receivable.dueDate,
-            installments: 1,
+            installments: false,
+            installmentCount: 2,
           }
         : {
             debtorId: defaultDebtorId ?? (debtors.length === 0 ? NEW_DEBTOR : ""),
@@ -78,7 +86,8 @@ export function ReceivableSheet({
             description: "",
             amount: 0,
             dueDate: defaultDate,
-            installments: 1,
+            installments: false,
+            installmentCount: 2,
           },
     )
   }, [open, receivable, debtors.length, defaultDebtorId, defaultDate, form])
@@ -87,6 +96,7 @@ export function ReceivableSheet({
   const debtorId = useWatch({ control: form.control, name: "debtorId" })
   const amount = useWatch({ control: form.control, name: "amount" })
   const installments = useWatch({ control: form.control, name: "installments" })
+  const count = useWatch({ control: form.control, name: "installmentCount" })
 
   async function submit(values: ReceivableFormValues) {
     try {
@@ -180,7 +190,7 @@ export function ReceivableSheet({
                   render={({ field, fieldState }) => (
                     <FormItem>
                       <FormLabel>
-                        {editing ? "Valor" : "Valor total"} <span className="text-expense" aria-hidden>*</span>
+                        {installments ? "Valor da parcela" : "Valor"} <span className="text-expense" aria-hidden>*</span>
                       </FormLabel>
                       <FormControl>
                         <MoneyInput
@@ -201,7 +211,7 @@ export function ReceivableSheet({
                   name="dueDate"
                   render={({ field, fieldState }) => (
                     <FormItem>
-                      <FormLabel>{editing || installments <= 1 ? "Vencimento" : "1º vencimento"}</FormLabel>
+                      <FormLabel>{installments ? "1ª parcela vence em" : "Vencimento"}</FormLabel>
                       <FormControl>
                         <DateField value={field.value} onChange={field.onChange} ref={field.ref} invalid={!!fieldState.error} />
                       </FormControl>
@@ -212,34 +222,50 @@ export function ReceivableSheet({
               </div>
 
               {!editing && (
-                <FormField
-                  control={form.control}
-                  name="installments"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Parcelas</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          max={120}
-                          className="h-10"
-                          value={Number.isFinite(field.value) ? field.value : ""}
-                          onChange={(e) => field.onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {installments > 1 && amount > 0
-                          ? `${installments}x de ${formatBRL(Math.floor((amount * 100) / installments) / 100)}, uma por mês`
-                          : "1 = pagamento único"}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                <>
+                  <FormField
+                    control={form.control}
+                    name="installments"
+                    render={({ field }) => (
+                      <FormItem className="flex-row items-center justify-between gap-3 rounded-[10px] border px-3.5 py-3">
+                        <div className="space-y-0.5">
+                          <FormLabel>Parcelado</FormLabel>
+                          <FormDescription>Gera um valor a receber por mês, com a parcela no nome</FormDescription>
+                        </div>
+                        <FormControl>
+                          <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                  {installments && (
+                    <FormField
+                      control={form.control}
+                      name="installmentCount"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Número de parcelas</FormLabel>
+                          <FormControl>
+                            <Input
+                              inputMode="numeric"
+                              className="num h-10 max-w-[140px]"
+                              value={field.value ? String(field.value) : ""}
+                              onChange={(e) => field.onChange(Number(e.target.value.replace(/\D/g, "").slice(0, 2)) || 0)}
+                              onBlur={field.onBlur}
+                              ref={field.ref}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {count >= 2 && amount > 0
+                              ? `${count}x de ${formatBRL(amount)} · total ${formatBRL(amount * count)}`
+                              : "De 2 a 60 parcelas"}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
                   )}
-                />
+                </>
               )}
               {receivable?.isReceived && (
                 <p className="text-xs text-muted-foreground">Já recebido: desmarque o recebimento para alterar o valor.</p>
