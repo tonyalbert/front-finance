@@ -119,15 +119,39 @@ export default function AReceberPage() {
     }
   }, [receivables, year, month])
 
+  // A lista segue o mes do topo (como Despesas/Receitas). No mes atual, os atrasados de meses anteriores
+  // tambem aparecem: sao cobranca a fazer agora.
+  const now = new Date()
+  const isCurrentPeriod = month === now.getMonth() && year === now.getFullYear()
   const visible = React.useMemo(() => {
-    const list = receivables.filter(
-      (r) => (view === "pendentes" ? !r.isReceived : r.isReceived) && (debtorFilter === ALL || r.debtorId === debtorFilter),
-    )
+    const list = receivables.filter((r) => {
+      if (debtorFilter !== ALL && r.debtorId !== debtorFilter) return false
+      if (view === "recebidos") return r.isReceived && !!r.receivedAt && isInMonth(r.receivedAt, year, month)
+      if (r.isReceived) return false
+      if (isInMonth(r.dueDate, year, month)) return true
+      return isCurrentPeriod && getExpenseStatus({ isPaid: false, date: r.dueDate }) === "late"
+    })
     // Pendentes: o que vence primeiro no topo. Recebidos: o mais recente no topo.
     return view === "pendentes"
       ? list
       : [...list].sort((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? ""))
-  }, [receivables, view, debtorFilter])
+  }, [receivables, view, debtorFilter, year, month, isCurrentPeriod])
+
+  // Mes vazio: aponta o proximo mes com algo a receber (respeita o filtro de devedor).
+  const nextDue = React.useMemo(() => {
+    if (view !== "pendentes") return null
+    const periodStart = toUtcIso(year, month, 1)
+    const next = receivables
+      .filter((r) => !r.isReceived && (debtorFilter === ALL || r.debtorId === debtorFilter) && r.dueDate >= periodStart)
+      .filter((r) => !isInMonth(r.dueDate, year, month))
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]
+    const p = next ? utcParts(next.dueDate) : null
+    if (!p) return null
+    const total = receivables
+      .filter((r) => !r.isReceived && (debtorFilter === ALL || r.debtorId === debtorFilter) && isInMonth(r.dueDate, p.year, p.month))
+      .reduce((s, r) => s + toNumber(r.amount), 0)
+    return { month: p.month, year: p.year, total }
+  }, [receivables, view, debtorFilter, year, month])
 
   // Lista agrupada por mes (vencimento nos pendentes, recebimento nos recebidos); atrasados num grupo proprio no topo.
   const groups = React.useMemo(() => {
@@ -420,9 +444,19 @@ export default function AReceberPage() {
 
             <Card className="gap-0 py-0">
               {visible.length === 0 ? (
-                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                  {view === "pendentes" ? "Nada pendente por aqui." : "Nenhum valor recebido ainda."}
-                </p>
+                <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
+                  <p>
+                    {view === "pendentes"
+                      ? `Nada vence em ${MONTHS[month].label.toLowerCase()}.`
+                      : `Nada recebido em ${MONTHS[month].label.toLowerCase()}.`}
+                    {nextDue && ` Próximo: ${MONTHS[nextDue.month].label.toLowerCase()} · ${formatBRL(nextDue.total)}.`}
+                  </p>
+                  {nextDue && (
+                    <Button size="sm" variant="outline" onClick={() => setPeriod(nextDue.month, nextDue.year)}>
+                      Ver {MONTHS[nextDue.month].label.toLowerCase()}
+                    </Button>
+                  )}
+                </div>
               ) : (
                 groups.map((g) => (
                 <div key={g.key} className="border-b last:border-0">
